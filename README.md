@@ -131,4 +131,3 @@ external/
 6. Müller, Charypar & Gross (2003). Particle-based fluid simulation for interactive applications.
 =======
 Real-time GPU particle system in C++ and OpenGL 4.3 compute shaders: water fountain, fire, smoke, and an SPH fluid simulation with grid-based neighbor search. No physics or math libraries, just GLFW and GLAD.
->>>>>>> ea85b978e0eba85d38b15769b248309cf69b8c59
