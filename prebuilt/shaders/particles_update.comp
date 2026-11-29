@@ -1,0 +1,151 @@
+#version 430 core
+// Updates the fountain, fire and smoke particles. One GPU thread = one particle.
+layout(local_size_x = 256) in;
+
+struct Particle {
+    vec4 pos;    // xyz position, w remaining life
+    vec4 vel;    // xyz velocity, w total life
+    vec4 color;
+    vec4 data;   // x size, z random seed, w spawn delay
+    vec4 force;
+};
+
+layout(std430, binding = 0) buffer Particles { Particle p[]; };
+
+uniform uint  uCount;
+uniform uint  uFrame;
+uniform int   uMode;      // 0 fountain, 1 fire, 2 smoke
+uniform float uDt;
+uniform float uTime;
+uniform float uGravity;
+uniform vec3  uEmitter;
+uniform vec3  uWind;
+
+const float TWO_PI = 6.2831853;
+
+// Integer hash -> pseudo random numbers on the GPU (no random() function exists in GLSL).
+uint hash(uint x) {
+    x ^= x >> 16; x *= 0x7feb352du;
+    x ^= x >> 15; x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+float rand(inout uint state) {
+    state = hash(state);
+    return float(state) / 4294967295.0;
+}
+
+// ------------------------------------------------------------ birth of a particle
+void spawn(inout Particle q, inout uint s) {
+    float angle = rand(s) * TWO_PI;
+    vec2  dir2  = vec2(cos(angle), sin(angle));
+    q.data.z = rand(s);   // personal random seed, used for turbulence
+    q.data.w = 0.0;
+
+    if (uMode == 0) {                       // fountain: fast jet upwards
+        float spread = 0.28 * sqrt(rand(s));
+        vec3  dir    = normalize(vec3(dir2.x * spread, 1.0, dir2.y * spread));
+        float speed  = 7.5 * (0.92 + 0.16 * rand(s));
+        q.pos.xyz = uEmitter + vec3(dir2.x, 0.0, dir2.y) * 0.05;
+        q.vel.xyz = dir * speed;
+        q.vel.w   = 2.5 + 1.5 * rand(s);
+    } else if (uMode == 1) {                // fire: slow, from a disc on the floor
+        float r = 0.4 * sqrt(rand(s));
+        q.pos.xyz = uEmitter + vec3(dir2.x * r, 0.0, dir2.y * r);
+        q.vel.xyz = vec3((rand(s) - 0.5) * 0.4, 1.0 + rand(s), (rand(s) - 0.5) * 0.4);
+        q.vel.w   = (0.6 + 0.9 * rand(s)) * (1.0 - 1.5 * r);   // flames at the edge die sooner
+    } else {                                // smoke: slow, long life
+        float r = 0.35 * sqrt(rand(s));
+        q.pos.xyz = uEmitter + vec3(dir2.x * r, 0.3, dir2.y * r);
+        q.vel.xyz = vec3((rand(s) - 0.5) * 0.3, 1.0 + 0.6 * rand(s), (rand(s) - 0.5) * 0.3);
+        q.vel.w   = 4.0 + 3.0 * rand(s);
+    }
+    q.pos.w = q.vel.w;
+}
+
+// ------------------------------------------------------------ per-effect behaviour
+void updateFountain(inout Particle q, float t) {
+    q.vel.y   -= uGravity * uDt;
+    q.vel.xyz += uWind * 0.25 * uDt;
+    q.pos.xyz += q.vel.xyz * uDt;
+
+    if (q.pos.y < 0.0) {                    // bounce on the floor and lose energy
+        q.pos.y   = 0.0;
+        q.vel.y   = -q.vel.y * 0.3;
+        q.vel.xz *= 0.6;
+    }
+    float speed = length(q.vel.xyz);
+    q.color.rgb = mix(vec3(0.05, 0.30, 0.80), vec3(0.75, 0.90, 1.00), clamp(speed / 9.0, 0.0, 1.0));
+    q.color.a   = 1.0 - smoothstep(0.85, 1.0, t);
+    q.data.x    = 0.05;
+}
+
+vec3 fireColor(float t) {
+    vec3 c0 = vec3(1.00, 0.95, 0.75);   // white-yellow core
+    vec3 c1 = vec3(1.00, 0.55, 0.10);   // orange
+    vec3 c2 = vec3(0.85, 0.15, 0.03);   // red
+    vec3 c3 = vec3(0.15, 0.03, 0.01);   // almost black
+    if (t < 0.2)  return mix(c0, c1, t / 0.2);
+    if (t < 0.55) return mix(c1, c2, (t - 0.2) / 0.35);
+    return mix(c2, c3, (t - 0.55) / 0.45);
+}
+
+void updateFire(inout Particle q, float t) {
+    float seed  = q.data.z * TWO_PI;
+    vec3 toAxis = vec3(uEmitter.x - q.pos.x, 0.0, uEmitter.z - q.pos.z);
+    vec3 turb   = vec3(sin(q.pos.y * 5.0 + uTime * 6.0 + seed), 0.0,
+                       cos(q.pos.y * 4.0 + uTime * 5.0 + seed)) * 1.2;
+    vec3 buoyancy = vec3(0.0, 3.0, 0.0);    // hot gas rises
+
+    q.vel.xyz += (buoyancy + toAxis * 2.0 + turb + uWind * 0.5) * uDt;
+    q.vel.xyz *= (1.0 - 0.8 * uDt);         // air drag
+    q.pos.xyz += q.vel.xyz * uDt;
+
+    q.color.rgb = fireColor(t);
+    q.color.a   = pow(1.0 - t, 1.5) * 0.06;
+    // small when born, biggest at t = 0.25, then the flame shrinks as it cools
+    q.data.x    = (t < 0.25) ? mix(0.15, 0.40, t / 0.25) : 0.40 * (1.0 - 0.8 * (t - 0.25) / 0.75);
+}
+
+void updateSmoke(inout Particle q, float t) {
+    float seed = q.data.z * TWO_PI;
+    vec3 turb  = vec3(sin(q.pos.y * 1.5 + uTime * 1.3 + seed), 0.0,
+                      cos(q.pos.y * 1.2 + uTime * 1.1 + seed * 1.7)) * 0.8;
+
+    q.vel.xyz += (vec3(0.0, 0.5, 0.0) + turb + uWind * 1.5) * uDt;
+    q.vel.xyz *= (1.0 - 0.3 * uDt);
+    q.pos.xyz += q.vel.xyz * uDt;
+
+    float grey  = mix(0.22, 0.55, t) + 0.08 * q.data.z;
+    q.color.rgb = vec3(grey);
+    q.color.a   = smoothstep(0.0, 0.08, t) * (1.0 - t) * 0.05;
+    q.data.x    = 0.25 + 1.6 * t;           // smoke spreads out
+}
+
+// ------------------------------------------------------------ main
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uCount) return;
+
+    Particle q = p[i];
+    uint s = hash(i * 1973u + uFrame * 9277u + 1u);
+
+    // Waiting to be born for the first time.
+    if (q.data.w > 0.0) {
+        q.data.w -= uDt;
+        q.color.a = 0.0;
+        if (q.data.w <= 0.0) spawn(q, s);
+        p[i] = q;
+        return;
+    }
+
+    q.pos.w -= uDt;
+    if (q.pos.w <= 0.0) spawn(q, s);         // dead particles are recycled immediately
+
+    float t = 1.0 - q.pos.w / q.vel.w;       // 0 = just born, 1 = about to die
+    if      (uMode == 0) updateFountain(q, t);
+    else if (uMode == 1) updateFire(q, t);
+    else                 updateSmoke(q, t);
+
+    p[i] = q;
+}

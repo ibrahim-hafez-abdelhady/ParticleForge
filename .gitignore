@@ -1,0 +1,12 @@
+# Visual Studio
+.vs/
+bin/
+obj/
+*.user
+*.suo
+
+# CMake
+build/
+
+# Screenshots saved with F12
+screenshot_*.bmp

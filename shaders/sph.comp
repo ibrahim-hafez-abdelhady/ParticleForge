@@ -1,0 +1,203 @@
+#version 430 core
+// SPH (Smoothed Particle Hydrodynamics) fluid. The CPU dispatches this shader 7 times per
+// sub-step with a different uPass value:
+//   0 clear grid   1 count per cell   2 prefix sum   3 sort indices by cell
+//   4 density      5 forces           6 integrate + walls
+layout(local_size_x = 256) in;
+
+struct Particle {
+    vec4 pos;
+    vec4 vel;
+    vec4 color;
+    vec4 data;   // x size, y density, z pressure
+    vec4 force;  // xyz acceleration
+};
+
+layout(std430, binding = 0) buffer Particles    { Particle p[]; };
+layout(std430, binding = 1) buffer CellCount    { uint cellCount[]; };
+layout(std430, binding = 2) buffer CellStart    { uint cellStart[]; };
+layout(std430, binding = 3) buffer ParticleCell { uvec2 particleCell[]; };   // x cell, y slot inside cell
+layout(std430, binding = 4) buffer SortedIndex  { uint sortedIndex[]; };
+
+uniform int   uPass;
+uniform uint  uCount;
+uniform uint  uNumCells;
+uniform ivec3 uGridDim;
+uniform vec3  uBoxMin;
+uniform vec3  uBoxMax;
+uniform float uH;
+uniform float uMass;
+uniform float uRestDensity;
+uniform float uStiffness;
+uniform float uViscosity;
+uniform float uPoly6;       // 315 / (64 pi h^9)
+uniform float uSpikyGrad;   // 45 / (pi h^6)
+uniform float uViscLap;     // 45 / (pi h^6)
+uniform float uDt;
+uniform vec3  uGravity;
+uniform vec3  uImpulse;
+uniform float uParticleSize;
+
+shared uint partialSums[256];
+
+ivec3 cellCoord(vec3 pos) {
+    return clamp(ivec3(floor((pos - uBoxMin) / uH)), ivec3(0), uGridDim - 1);
+}
+uint cellIndex(ivec3 c) {
+    return uint(c.x + uGridDim.x * (c.y + uGridDim.y * c.z));
+}
+bool insideGrid(ivec3 c) {
+    return all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, uGridDim));
+}
+
+// ---------------------------------------------------------------- pass 2: prefix sum
+// One work group of 256 threads. Each thread first sums a chunk of cells, then the 256
+// partial sums are scanned in shared memory (Hillis-Steele), then each thread writes the
+// start index of every cell in its chunk.
+void prefixSum() {
+    uint lid   = gl_LocalInvocationID.x;
+    uint chunk = (uNumCells + 255u) / 256u;
+    uint begin = lid * chunk;
+
+    uint sum = 0u;
+    for (uint k = 0u; k < chunk; ++k) {
+        uint idx = begin + k;
+        if (idx < uNumCells) sum += cellCount[idx];
+    }
+    partialSums[lid] = sum;
+    barrier();
+
+    for (uint offset = 1u; offset < 256u; offset <<= 1u) {
+        uint v = (lid >= offset) ? partialSums[lid - offset] : 0u;
+        barrier();
+        partialSums[lid] += v;
+        barrier();
+    }
+
+    uint running = (lid == 0u) ? 0u : partialSums[lid - 1u];
+    for (uint k = 0u; k < chunk; ++k) {
+        uint idx = begin + k;
+        if (idx < uNumCells) {
+            cellStart[idx] = running;
+            running += cellCount[idx];
+        }
+    }
+}
+
+// ---------------------------------------------------------------- pass 4: density
+void computeDensity(uint i) {
+    vec3  pi = p[i].pos.xyz;
+    ivec3 c  = cellCoord(pi);
+    float h2 = uH * uH;
+    float density = 0.0;
+
+    for (int z = -1; z <= 1; ++z)
+    for (int y = -1; y <= 1; ++y)
+    for (int x = -1; x <= 1; ++x) {
+        ivec3 nc = c + ivec3(x, y, z);
+        if (!insideGrid(nc)) continue;
+        uint ci = cellIndex(nc);
+        uint start = cellStart[ci];
+        uint end   = start + cellCount[ci];
+        for (uint k = start; k < end; ++k) {
+            vec3  d  = pi - p[sortedIndex[k]].pos.xyz;
+            float r2 = dot(d, d);
+            if (r2 < h2) {
+                float w = h2 - r2;
+                density += w * w * w;            // poly6 kernel (without constant)
+            }
+        }
+    }
+    density *= uMass * uPoly6;
+    p[i].data.y = density;
+    // Pressure from the equation of state. No negative pressure, so particles never pull together.
+    p[i].data.z = max(uStiffness * (density - uRestDensity), 0.0);
+}
+
+// ---------------------------------------------------------------- pass 5: forces
+void computeForces(uint i) {
+    vec3  pi = p[i].pos.xyz;
+    vec3  vi = p[i].vel.xyz;
+    float rhoI  = p[i].data.y;
+    float presI = p[i].data.z;
+    ivec3 c = cellCoord(pi);
+
+    vec3 pressureForce  = vec3(0.0);
+    vec3 viscosityForce = vec3(0.0);
+
+    for (int z = -1; z <= 1; ++z)
+    for (int y = -1; y <= 1; ++y)
+    for (int x = -1; x <= 1; ++x) {
+        ivec3 nc = c + ivec3(x, y, z);
+        if (!insideGrid(nc)) continue;
+        uint ci = cellIndex(nc);
+        uint start = cellStart[ci];
+        uint end   = start + cellCount[ci];
+        for (uint k = start; k < end; ++k) {
+            uint j = sortedIndex[k];
+            if (j == i) continue;
+            vec3  d = pi - p[j].pos.xyz;
+            float r = length(d);
+            if (r < uH && r > 1e-6) {
+                float hr   = uH - r;
+                float rhoJ = p[j].data.y;
+                vec3  dir  = d / r;
+                // Spiky kernel gradient -> pushes particles apart when compressed.
+                pressureForce += dir * uMass * (presI + p[j].data.z) / (2.0 * rhoJ) * uSpikyGrad * hr * hr;
+                // Viscosity kernel Laplacian -> neighbours move at similar speeds.
+                viscosityForce += uMass * (p[j].vel.xyz - vi) / rhoJ * uViscLap * hr;
+            }
+        }
+    }
+    p[i].force.xyz = (pressureForce + uViscosity * viscosityForce) / rhoI + uGravity;
+}
+
+// ---------------------------------------------------------------- pass 6: integrate
+void integrate(uint i) {
+    vec3 v = p[i].vel.xyz + (p[i].force.xyz + uImpulse) * uDt;
+    float speed = length(v);
+    if (speed > 6.0) v *= 6.0 / speed;        // safety limit
+    vec3 x = p[i].pos.xyz + v * uDt;
+
+    // Box walls: push back inside and reflect the velocity with damping.
+    float margin = uH * 0.25;
+    vec3 lo = uBoxMin + margin;
+    vec3 hi = uBoxMax - margin;
+    for (int a = 0; a < 3; ++a) {
+        if (x[a] < lo[a]) { x[a] = lo[a]; if (v[a] < 0.0) v[a] *= -0.4; }
+        if (x[a] > hi[a]) { x[a] = hi[a]; if (v[a] > 0.0) v[a] *= -0.4; }
+    }
+
+    p[i].pos.xyz = x;
+    p[i].vel.xyz = v;
+    float s = clamp(length(v) / 3.0, 0.0, 1.0);
+    p[i].color  = vec4(mix(vec3(0.05, 0.25, 0.75), vec3(0.65, 0.90, 1.00), s), 1.0);
+    p[i].data.x = uParticleSize;
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+
+    if (uPass == 2) { prefixSum(); return; }
+
+    if (uPass == 0) {
+        if (i < uNumCells) cellCount[i] = 0u;
+        return;
+    }
+    if (i >= uCount) return;
+
+    if (uPass == 1) {
+        uint c    = cellIndex(cellCoord(p[i].pos.xyz));
+        uint slot = atomicAdd(cellCount[c], 1u);
+        particleCell[i] = uvec2(c, slot);
+    } else if (uPass == 3) {
+        uvec2 pc = particleCell[i];
+        sortedIndex[cellStart[pc.x] + pc.y] = i;
+    } else if (uPass == 4) {
+        computeDensity(i);
+    } else if (uPass == 5) {
+        computeForces(i);
+    } else if (uPass == 6) {
+        integrate(i);
+    }
+}
