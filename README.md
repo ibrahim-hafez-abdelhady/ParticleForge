@@ -1,4 +1,5 @@
 # ParticleForge
+<<<<<<< HEAD
 
 Real-time GPU particle system in C++ and OpenGL 4.3. Every particle is updated by compute shaders and never leaves the GPU.
 
@@ -128,3 +129,6 @@ external/
 4. Yoo & Kim (2025). Matrix-free implicit viscosity solvers for GPU SPH.
 5. Waseem & Hong (2026). Two-way fluid–rigid body interaction with SPH.
 6. Müller, Charypar & Gross (2003). Particle-based fluid simulation for interactive applications.
+=======
+Real-time GPU particle system in C++ and OpenGL 4.3 compute shaders: water fountain, fire, smoke, and an SPH fluid simulation with grid-based neighbor search. No physics or math libraries, just GLFW and GLAD.
+>>>>>>> ea85b978e0eba85d38b15769b248309cf69b8c59
