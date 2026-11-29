@@ -1,5 +1,5 @@
 # ParticleForge
-<<<<<<< HEAD
+
 
 Real-time GPU particle system in C++ and OpenGL 4.3. Every particle is updated by compute shaders and never leaves the GPU.
 
