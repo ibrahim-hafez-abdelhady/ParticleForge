@@ -1,4 +1,3 @@
-// Scene.cpp
 #include "Scene.h"
 #include <vector>
 
@@ -16,7 +15,6 @@ void Scene::uploadLines(GLuint& vao, GLuint& vbo, const float* data, int floatCo
 bool Scene::init(const pm::Vec3& bmin, const pm::Vec3& bmax) {
     if (!lineShader.loadGraphics("line.vert", "line.frag")) return false;
 
-    // Floor grid from -10 to 10, one line every metre.
     std::vector<float> grid;
     for (int i = -10; i <= 10; ++i) {
         float f = (float)i;
@@ -26,7 +24,6 @@ bool Scene::init(const pm::Vec3& bmin, const pm::Vec3& bmax) {
     gridVertexCount = (int)grid.size() / 3;
     uploadLines(gridVao, gridVbo, grid.data(), (int)grid.size());
 
-    // 12 edges of the fluid box.
     float x0 = bmin.x, y0 = bmin.y, z0 = bmin.z, x1 = bmax.x, y1 = bmax.y, z1 = bmax.z;
     float box[] = {
         x0,y0,z0, x1,y0,z0,  x1,y0,z0, x1,y0,z1,  x1,y0,z1, x0,y0,z1,  x0,y0,z1, x0,y0,z0,

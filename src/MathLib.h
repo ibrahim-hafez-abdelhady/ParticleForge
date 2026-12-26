@@ -1,19 +1,14 @@
-// MathLib.h
-// Our own small math library (written by hand instead of using GLM).
-// Matrices are stored column-major, which is the layout OpenGL expects.
 #pragma once
 #include <cmath>
 #include <cstdint>
 
 namespace pm {
-
 const float PI = 3.14159265358979f;
 
 inline float radians(float degrees) { return degrees * PI / 180.0f; }
 inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 
-// ---------------------------------------------------------------- Vec3
 struct Vec3 {
     float x, y, z;
     Vec3() : x(0), y(0), z(0) {}
@@ -41,8 +36,6 @@ inline Vec3 normalize(const Vec3& a) {
     return a * (1.0f / len);
 }
 
-// ---------------------------------------------------------------- Mat4
-// Element (row r, column c) is stored at m[c * 4 + r].
 struct Mat4 {
     float m[16];
 
@@ -69,7 +62,6 @@ inline Mat4 operator*(const Mat4& a, const Mat4& b) {
     return r;
 }
 
-// Perspective projection (same formula as gluPerspective).
 inline Mat4 perspective(float fovYRadians, float aspect, float zNear, float zFar) {
     float f = 1.0f / std::tan(fovYRadians * 0.5f);
     Mat4 r;
@@ -81,11 +73,10 @@ inline Mat4 perspective(float fovYRadians, float aspect, float zNear, float zFar
     return r;
 }
 
-// View matrix: camera at 'eye' looking at 'center' (same formula as gluLookAt).
 inline Mat4 lookAt(const Vec3& eye, const Vec3& center, const Vec3& up) {
-    Vec3 f = normalize(center - eye);   // forward
-    Vec3 s = normalize(cross(f, up));   // right
-    Vec3 u = cross(s, f);               // true up
+    Vec3 f = normalize(center - eye);
+    Vec3 s = normalize(cross(f, up));
+    Vec3 u = cross(s, f);
 
     Mat4 r = Mat4::identity();
     r.at(0, 0) = s.x;  r.at(0, 1) = s.y;  r.at(0, 2) = s.z;
@@ -97,8 +88,6 @@ inline Mat4 lookAt(const Vec3& eye, const Vec3& center, const Vec3& up) {
     return r;
 }
 
-// ---------------------------------------------------------------- Random
-// Small xorshift random generator for CPU-side initialisation.
 struct Random {
     uint32_t state;
     explicit Random(uint32_t seed = 12345u) : state(seed ? seed : 1u) {}
@@ -109,9 +98,7 @@ struct Random {
         state ^= state << 5;
         return state;
     }
-    // Uniform float in [0, 1).
     float next() { return (nextUInt() >> 8) * (1.0f / 16777216.0f); }
     float range(float lo, float hi) { return lo + (hi - lo) * next(); }
 };
-
-} // namespace pm
+}

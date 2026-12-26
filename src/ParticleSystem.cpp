@@ -1,12 +1,9 @@
-// ParticleSystem.cpp
 #include "ParticleSystem.h"
 #include <vector>
 #include <cmath>
 #include <iostream>
 
 static unsigned groupsFor(unsigned threads) { return (threads + 255u) / 256u; }
-
-// ------------------------------------------------------------------ setup
 
 bool ParticleSystem::init() {
     bool ok = true;
@@ -21,7 +18,6 @@ bool ParticleSystem::init() {
     glGenBuffers(1, &particleCellBuf);
     glGenBuffers(1, &sortedIndexBuf);
 
-    // Core profile needs a VAO bound to draw, even though the vertex shader reads the SSBO directly.
     glGenVertexArrays(1, &emptyVao);
 
     computeRestDensity();
@@ -73,14 +69,12 @@ void ParticleSystem::decreaseCount() {
 }
 
 void ParticleSystem::tiltGravity(float dx, float dz) {
-    const float maxTilt = 0.7f;   // about 40 degrees
+    const float maxTilt = 0.7f;
     gravityTiltX = pm::clampf(gravityTiltX + dx, -maxTilt, maxTilt);
     gravityTiltZ = pm::clampf(gravityTiltZ + dz, -maxTilt, maxTilt);
 }
 
 void ParticleSystem::splash() { splashTimer = 0.15f; }
-
-// ------------------------------------------------------------------ initial data
 
 void ParticleSystem::uploadInitialParticles() {
     std::vector<GpuParticle> particles(particleCount);
@@ -96,8 +90,6 @@ void ParticleSystem::uploadInitialParticles() {
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 }
 
-// Emitter particles start "dead" with a random delay, so they are born gradually
-// instead of all at once (which would look like an explosion on the first frame).
 void ParticleSystem::buildEmitterParticles(GpuParticle* p, unsigned n) {
     float maxLife = 3.5f;
     if (currentMode == EffectMode::Fire)  maxLife = 1.5f;
@@ -108,14 +100,13 @@ void ParticleSystem::buildEmitterParticles(GpuParticle* p, unsigned n) {
         GpuParticle& q = p[i];
         for (int k = 0; k < 4; ++k) q.pos[k] = q.vel[k] = q.color[k] = q.data[k] = q.force[k] = 0.0f;
         q.vel[3]  = 1.0f;
-        q.data[3] = rng.next() * maxLife;   // spawn delay
+        q.data[3] = rng.next() * maxLife;
     }
 }
 
-// Fluid starts as a block of water against the left wall ("dam break").
 void ParticleSystem::buildFluidParticles(GpuParticle* p, unsigned n) {
     const float d = sphSpacing;
-    int nz = (int)((boxMax.z - boxMin.z - d) / d);         // particles along depth
+    int nz = (int)((boxMax.z - boxMin.z - d) / d);
     int maxLayers = 25;
     int nx = (int)std::ceil((float)n / (float)(nz * maxLayers));
     int maxNx = (int)((boxMax.x - boxMin.x - d) / d);
@@ -129,20 +120,17 @@ void ParticleSystem::buildFluidParticles(GpuParticle* p, unsigned n) {
 
         GpuParticle& q = p[i];
         for (int k = 0; k < 4; ++k) q.pos[k] = q.vel[k] = q.color[k] = q.data[k] = q.force[k] = 0.0f;
-        // Tiny jitter breaks the perfect symmetry of the grid.
         q.pos[0] = boxMin.x + d + ix * d + rng.range(-0.001f, 0.001f);
         q.pos[1] = boxMin.y + d + iy * d + rng.range(-0.001f, 0.001f);
         q.pos[2] = boxMin.z + d + iz * d + rng.range(-0.001f, 0.001f);
         q.pos[3] = 1.0f;
         q.vel[3] = 1.0f;
         q.color[0] = 0.1f; q.color[1] = 0.4f; q.color[2] = 0.9f; q.color[3] = 1.0f;
-        q.data[0] = d * 1.1f;            // draw size
+        q.data[0] = d * 1.1f;
         q.data[1] = sphRestDensity;
     }
 }
 
-// Chooses the particle mass so that a particle inside a perfect grid with spacing d
-// has exactly the rest density. The fluid then starts at rest instead of jumping.
 void ParticleSystem::computeRestDensity() {
     const float h = sphH, h2 = h * h, d = sphSpacing;
     const float poly6 = 315.0f / (64.0f * pm::PI * std::pow(h, 9.0f));
@@ -158,8 +146,6 @@ void ParticleSystem::computeRestDensity() {
     std::cout << "[SPH] particle mass = " << sphMass << "\n";
 }
 
-// The uniform grid used for the neighbour search. Each cell is one smoothing radius wide,
-// so all neighbours of a particle are in its own cell or the 26 cells around it.
 void ParticleSystem::allocateGridBuffers() {
     gridX = (int)std::ceil((boxMax.x - boxMin.x) / sphH);
     gridY = (int)std::ceil((boxMax.y - boxMin.y) / sphH);
@@ -176,8 +162,6 @@ void ParticleSystem::allocateGridBuffers() {
     glBufferData(GL_SHADER_STORAGE_BUFFER, particleCount * sizeof(GLuint), nullptr, GL_DYNAMIC_DRAW);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 }
-
-// ------------------------------------------------------------------ simulation
 
 void ParticleSystem::update(float dt) {
     time += dt;
@@ -209,9 +193,7 @@ void ParticleSystem::sphPass(int pass, unsigned threads) {
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
 }
 
-void ParticleSystem::updateFluid(float /*frameDt*/) {
-    // The fluid always uses a fixed small time step. Explicit SPH explodes if the step is too big,
-    // so on a slow computer it runs in slow motion instead of becoming unstable.
+void ParticleSystem::updateFluid(float ) {
     const int   subSteps = 4;
     const float dt = 1.0f / 240.0f;
 
@@ -248,17 +230,15 @@ void ParticleSystem::updateFluid(float /*frameDt*/) {
     sphProgram.setFloat("uParticleSize", sphSpacing * 1.1f);
 
     for (int s = 0; s < subSteps; ++s) {
-        sphPass(0, numCells);        // 0: clear cell counters
-        sphPass(1, particleCount);   // 1: count particles per cell
-        sphPass(2, 256);             // 2: prefix sum -> start index of every cell (one work group)
-        sphPass(3, particleCount);   // 3: write particle indices sorted by cell
-        sphPass(4, particleCount);   // 4: density and pressure
-        sphPass(5, particleCount);   // 5: pressure + viscosity forces
-        sphPass(6, particleCount);   // 6: integrate and collide with the box
+        sphPass(0, numCells);
+        sphPass(1, particleCount);
+        sphPass(2, 256);
+        sphPass(3, particleCount);
+        sphPass(4, particleCount);
+        sphPass(5, particleCount);
+        sphPass(6, particleCount);
     }
 }
-
-// ------------------------------------------------------------------ drawing
 
 void ParticleSystem::draw(const pm::Mat4& view, const pm::Mat4& projection, int viewportHeight) {
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, particleBuffer);
@@ -267,24 +247,23 @@ void ParticleSystem::draw(const pm::Mat4& view, const pm::Mat4& projection, int 
     renderProgram.use();
     renderProgram.setMat4("uView", view);
     renderProgram.setMat4("uProj", projection);
-    // Converts a size in world units into pixels: pixels = size * scale / distance.
     renderProgram.setFloat("uPointScale", viewportHeight * projection.at(1, 1) * 0.5f);
 
     glEnable(GL_PROGRAM_POINT_SIZE);
     glEnable(GL_BLEND);
 
     switch (currentMode) {
-        case EffectMode::Fire:   // additive: overlapping flames get brighter
+        case EffectMode::Fire:
             renderProgram.setInt("uStyle", 0);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE);
             glDepthMask(GL_FALSE);
             break;
-        case EffectMode::Smoke:  // normal transparency
+        case EffectMode::Smoke:
             renderProgram.setInt("uStyle", 0);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             glDepthMask(GL_FALSE);
             break;
-        default:                 // water: little shaded spheres
+        default:
             renderProgram.setInt("uStyle", 1);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             glDepthMask(GL_TRUE);

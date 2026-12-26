@@ -1,5 +1,3 @@
-// Shader.h
-// Loads GLSL files from disk, compiles and links them, and sets uniforms.
 #pragma once
 #include <glad/gl.h>
 #include <string>

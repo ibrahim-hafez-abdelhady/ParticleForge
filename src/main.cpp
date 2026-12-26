@@ -1,19 +1,3 @@
-// main.cpp
-// Real-time Particle Systems & Fluid Approximation (OpenGL 4.3, compute shaders)
-//
-// Controls
-//   1 / 2 / 3 / 4   fountain / fire / smoke / SPH fluid
-//   + / -           double / halve the number of particles
-//   W               toggle wind
-//   P               pause
-//   R               restart the current effect
-//   C               reset the camera
-//   Arrow keys      tilt gravity (fluid mode)
-//   Space           splash (fluid mode)
-//   F12             save a screenshot
-//   Mouse drag      rotate camera, mouse wheel = zoom
-//   Esc             quit
-
 #include <glad/gl.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -30,8 +14,6 @@
 #include "Scene.h"
 #include "Screenshot.h"
 
-// Ask laptops with two graphics cards to run this program on the fast one
-// (NVIDIA Optimus / AMD PowerXpress) instead of the integrated GPU.
 #ifdef _WIN32
 extern "C" {
     __declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
@@ -54,7 +36,6 @@ struct App {
 
 static App app;
 
-// Every effect has its own nice starting view.
 static void resetCamera() {
     switch (app.particles.mode()) {
         case EffectMode::Fountain: app.camera.set(pm::Vec3(0.0f, 2.0f, 0.0f), 11.0f, 0.6f, 0.25f); break;
@@ -68,8 +49,6 @@ static void switchMode(EffectMode mode) {
     app.particles.setMode(mode);
     resetCamera();
 }
-
-// ------------------------------------------------------------------ GLFW callbacks
 
 static void onFramebufferSize(GLFWwindow*, int w, int h) {
     app.width  = w;
@@ -134,11 +113,7 @@ static void printControls() {
         "  Esc             quit\n\n";
 }
 
-// ------------------------------------------------------------------ main
-
 int main(int argc, char** argv) {
-    // Optional automatic capture, used for the report:
-    //   ParticleProject --capture <mode 1-4> <seconds> <file.bmp>
     bool captureMode = false;
     int captureEffect = 1;
     float captureSeconds = 3.0f;
@@ -202,15 +177,14 @@ int main(int argc, char** argv) {
         double now = glfwGetTime();
         float dt = (float)(now - lastTime);
         lastTime = now;
-        if (dt > 0.05f) dt = 0.05f;           // avoid huge jumps after a pause or window drag
-        if (captureMode) dt = 1.0f / 60.0f;   // fixed step so captures are repeatable
+        if (dt > 0.05f) dt = 0.05f;
+        if (captureMode) dt = 1.0f / 60.0f;
 
         if (!app.paused) {
             app.particles.update(dt);
             simulatedTime += dt;
         }
 
-        // ---- render
         glClearColor(0.05f, 0.06f, 0.09f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -236,7 +210,6 @@ int main(int argc, char** argv) {
         glfwSwapBuffers(window);
         glfwPollEvents();
 
-        // ---- FPS in the window title
         fpsFrames++;
         static double titleTimer = now;
         if (now - titleTimer >= 0.5) {

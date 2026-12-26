@@ -1,5 +1,3 @@
-// Camera.h
-// Orbit camera: rotates around a target point (drag with the mouse, zoom with the wheel).
 #pragma once
 #include "MathLib.h"
 
@@ -7,8 +5,8 @@ class OrbitCamera {
 public:
     pm::Vec3 target;
     float distance = 10.0f;
-    float yaw      = 0.0f;   // rotation around the Y axis (radians)
-    float pitch    = 0.3f;   // up/down angle (radians)
+    float yaw      = 0.0f;
+    float pitch    = 0.3f;
 
     void set(const pm::Vec3& newTarget, float newDistance, float newYaw, float newPitch);
 

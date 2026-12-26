@@ -1,4 +1,3 @@
-// Screenshot.cpp
 #include "Screenshot.h"
 #include <glad/gl.h>
 #include <cstdio>
@@ -16,18 +15,16 @@ bool saveScreenshotBMP(const std::string& fileName, int width, int height) {
     FILE* f = std::fopen(fileName.c_str(), "wb");
     if (!f) return false;
 
-    const int rowSize   = (width * 3 + 3) & ~3;   // BMP rows are padded to 4 bytes
+    const int rowSize   = (width * 3 + 3) & ~3;
     const int imageSize = rowSize * height;
 
-    // File header (14 bytes)
     fputc('B', f); fputc('M', f);
     writeU32(f, 54 + imageSize);
     writeU32(f, 0);
     writeU32(f, 54);
-    // Info header (40 bytes)
     writeU32(f, 40);
     writeU32(f, (uint32_t)width);
-    writeU32(f, (uint32_t)height);   // positive height = rows stored bottom-up, same as OpenGL
+    writeU32(f, (uint32_t)height);
     writeU16(f, 1);
     writeU16(f, 24);
     writeU32(f, 0);
@@ -38,7 +35,7 @@ bool saveScreenshotBMP(const std::string& fileName, int width, int height) {
     std::vector<unsigned char> row(rowSize, 0);
     for (int y = 0; y < height; ++y) {
         const unsigned char* src = &pixels[(size_t)y * width * 3];
-        for (int x = 0; x < width; ++x) {          // BMP wants BGR order
+        for (int x = 0; x < width; ++x) {
             row[x * 3 + 0] = src[x * 3 + 2];
             row[x * 3 + 1] = src[x * 3 + 1];
             row[x * 3 + 2] = src[x * 3 + 0];

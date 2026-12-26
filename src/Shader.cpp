@@ -1,12 +1,9 @@
-// Shader.cpp
 #include "Shader.h"
 #include <fstream>
 #include <sstream>
 #include <iostream>
 #include <vector>
 
-// Looks for the file in "shaders/" next to the working directory, then one and two folders up.
-// This way it works when run from Visual Studio and when the .exe is run directly.
 std::string Shader::readFile(const std::string& fileName) {
     const char* searchDirs[] = { "shaders/", "../shaders/", "../../shaders/", "../../../shaders/" };
     for (const char* dir : searchDirs) {

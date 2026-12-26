@@ -1,5 +1,3 @@
-// Scene.h
-// Static helper geometry: a floor grid and the outline of the fluid box.
 #pragma once
 #include <glad/gl.h>
 #include "MathLib.h"

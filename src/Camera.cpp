@@ -1,4 +1,3 @@
-// Camera.cpp
 #include "Camera.h"
 
 void OrbitCamera::set(const pm::Vec3& newTarget, float newDistance, float newYaw, float newPitch) {
@@ -12,7 +11,6 @@ void OrbitCamera::rotate(float dxPixels, float dyPixels) {
     const float sensitivity = 0.005f;
     yaw   -= dxPixels * sensitivity;
     pitch += dyPixels * sensitivity;
-    // Keep the camera from flipping over the top or going under the floor too much.
     pitch = pm::clampf(pitch, -0.2f, 1.45f);
 }
 
@@ -21,7 +19,6 @@ void OrbitCamera::zoom(float wheelSteps) {
     distance = pm::clampf(distance, 1.0f, 60.0f);
 }
 
-// Spherical coordinates -> Cartesian position around the target.
 pm::Vec3 OrbitCamera::position() const {
     float cp = std::cos(pitch);
     return pm::Vec3(target.x + distance * cp * std::sin(yaw),
